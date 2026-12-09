@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local IncidentOps runtime data (Milvus Lite & SQLite checkpointer)
+data/
+*.pyc
