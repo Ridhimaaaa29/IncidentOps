@@ -5,8 +5,19 @@ import html
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+import os
 
 import streamlit as st
+# Load Streamlit Cloud secrets before initializing application settings.
+try:
+    if st.secrets.get("GROQ_API_KEY"):
+        os.environ["GROQ_API_KEY"] = str(st.secrets["GROQ_API_KEY"])
+
+    if st.secrets.get("LLM_MODEL"):
+        os.environ["LLM_MODEL"] = str(st.secrets["LLM_MODEL"])
+except Exception:
+    # Local development can continue using the .env file.
+    pass
 from langgraph.types import Command
 
 from incidentops.config import settings
