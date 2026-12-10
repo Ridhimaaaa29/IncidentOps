@@ -29,7 +29,12 @@ class IncidentState(TypedDict):
 
     # Diagnosis & Join SLA (Rules 2, 6, 10)
     evidence_log: Annotated[list[EvidenceItem], operator.add]
-    diagnosis_join_status: Literal["pending", "complete", "partial_timeout"]
+    diagnosis_join_status: Literal[
+    "pending",
+    "complete",
+    "partial_timeout",
+    "partial_failure",
+]
     first_hypothesis_elapsed_s: float | None
     first_hypothesis_sla_met: bool | None
     hypotheses: list[Hypothesis]

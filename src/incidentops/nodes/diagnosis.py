@@ -1,7 +1,8 @@
-"""Parallel diagnostic workers, result joining, and SLA checks."""
+"""Runs parallel diagnostic workers and aggregates their evidence."""
 
 import asyncio
 from typing import Any
+
 from incidentops.config import settings
 from incidentops.guards import build_evidence_item, make_audit_entry
 from incidentops.state import IncidentState
@@ -16,33 +17,83 @@ async def parallel_diagnosis_node(state: IncidentState) -> dict[str, Any]:
     service = state["affected_service"]
     join_timeout = settings.diagnosis_join_timeout_seconds
 
+    worker_names = [
+        "fetch_logs",
+        "fetch_metrics",
+        "fetch_recent_changes",
+    ]
+
     tasks = [
         asyncio.create_task(fetch_logs_tool(service)),
         asyncio.create_task(fetch_metrics_tool(service)),
         asyncio.create_task(fetch_recent_changes_tool(service)),
     ]
 
-    done, pending = await asyncio.wait(tasks, timeout=join_timeout)
-    join_status = "complete" if not pending else "partial_timeout"
+    # Wait for diagnostic workers up to the configured join timeout.
+    done, pending = await asyncio.wait(
+        tasks,
+        timeout=join_timeout,
+    )
 
-    for p in pending:
-        p.cancel()
+    # Cancel unfinished workers and wait for their cancellation.
+    for task in pending:
+        task.cancel()
 
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    # Collect successful results and convert failures/timeouts into evidence.
     evidence_items = []
-    worker_names = ["fetch_logs", "fetch_metrics", "fetch_recent_changes"]
+    has_timeout = bool(pending)
+    has_failure = False
+
     for idx, task in enumerate(tasks):
-        if task in done and not task.cancelled() and task.exception() is None:
-            evidence_items.append(task.result())
-        else:
+        worker = worker_names[idx]
+
+        if task in pending or task.cancelled():
             evidence_items.append(
                 build_evidence_item(
-                    evidence_id=f"ev-join-timeout-{worker_names[idx]}",
-                    source_tool=worker_names[idx],  # type: ignore[arg-type]
+                    evidence_id=f"ev-timeout-{worker}",
+                    source_tool=worker,
                     status="timeout",
-                    summary=f"{worker_names[idx]} did not finish before diagnosis join timeout ({join_timeout}s).",
-                    data={"service": service, "join_timeout_s": join_timeout},
+                    summary=(
+                        f"{worker} exceeded the diagnosis join timeout "
+                        f"({join_timeout}s)."
+                    ),
+                    data={
+                        "service": service,
+                        "join_timeout_s": join_timeout,
+                    },
                 )
             )
+
+        elif task.exception() is not None:
+            error = task.exception()
+            has_failure = True
+
+            evidence_items.append(
+                build_evidence_item(
+                    evidence_id=f"ev-error-{worker}",
+                    source_tool=worker,
+                    status="error",
+                    summary=f"{worker} failed with {type(error).__name__}.",
+                    data={
+                        "service": service,
+                        "error_type": type(error).__name__,
+                    },
+                )
+            )
+
+        else:
+            evidence_items.append(task.result())
+
+    # Determine the overall diagnosis status from individual worker outcomes.
+    if has_timeout:
+        join_status = "partial_timeout"
+    elif has_failure:
+        join_status = "partial_failure"
+    else:
+        join_status = "complete"
 
     audit = make_audit_entry(
         node="parallel_diagnosis",
@@ -51,7 +102,9 @@ async def parallel_diagnosis_node(state: IncidentState) -> dict[str, Any]:
         details={
             "service": service,
             "join_status": join_status,
-            "evidence_ids": [e.evidence_id for e in evidence_items],
+            "evidence_ids": [
+                evidence.evidence_id for evidence in evidence_items
+            ],
         },
     )
 
