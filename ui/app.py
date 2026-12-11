@@ -24,7 +24,7 @@ from incidentops.config import settings
 from incidentops.graph import build_graph, get_checkpointer_context
 from incidentops.rag.milvus_store import RunbookStore
 from incidentops.state import IncidentState
-from scripts.seed_milvus import parse_runbook_file
+from incidentops.rag.runbook_parser import parse_runbook_file
 
 
 # ---------------------------------------------------------------------------
